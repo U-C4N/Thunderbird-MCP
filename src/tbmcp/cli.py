@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import configparser
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ import textwrap
 import time
 from collections.abc import Sequence
 
+from .bootstrap import VERSION
 from .config import ALL_TOOLSETS, Settings, parse_toolsets
 from .handshake import describe_handshake
 
@@ -185,6 +187,7 @@ def _addon_version_check(report: dict) -> dict:
 def cmd_doctor(args: argparse.Namespace) -> int:
     from . import addon_install
     from .bridge import Bridge, set_shared_bridge
+    from .doctor import diagnose
     from .ipc import DaemonInfo, daemon_log_path
     from .profile import ProfileSnapshot, find_profile, list_profiles
     from .server import build_server
@@ -192,16 +195,24 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     settings = _settings_from_args(args)
     report: dict[str, object] = {"python": sys.version.split()[0], "executable": sys.executable}
 
-    profiles = list_profiles()
+    try:
+        profiles = list_profiles()
+        profile = find_profile(settings.profile)
+    except (configparser.Error, OSError, ValueError):
+        profiles = []
+        profile = None
+        report["profileError"] = "The Thunderbird profile list is unreadable."
     report["profilesFound"] = [
         {"name": p.name, "path": str(p.path), "default": p.is_default} for p in profiles
     ]
-    profile = find_profile(settings.profile)
     report["profileSelected"] = str(profile.path) if profile else None
     if profile:
-        snapshot = ProfileSnapshot.load(profile)
-        report["accountsOnDisk"] = len(snapshot.accounts())
-        report["outgoingServersOnDisk"] = len(snapshot.outgoing_servers())
+        try:
+            snapshot = ProfileSnapshot.load(profile)
+            report["accountsOnDisk"] = len(snapshot.accounts())
+            report["outgoingServersOnDisk"] = len(snapshot.outgoing_servers())
+        except (OSError, TypeError, ValueError):
+            report["accountsOnDisk"] = None
         report["glodaDatabase"] = profile.gloda_db.is_file()
         report["bridgeFile"] = profile.bridge_file.is_file()
         # Written by the add-on at startup. Its absence, when the add-on is installed
@@ -211,7 +222,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 report["addonStatus"] = json.loads(
                     profile.addon_status_file.read_text(encoding="utf-8")
                 )
-            except (OSError, json.JSONDecodeError) as exc:
+                if not isinstance(report["addonStatus"], dict):
+                    raise ValueError("Invalid startup report")
+            except (OSError, ValueError) as exc:
                 report["addonStatus"] = {"error": str(exc)}
         else:
             report["addonStatus"] = None
@@ -254,7 +267,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             report["tbStatusCall"] = {"error": f"{type(exc).__name__}: {exc}"}
         finally:
             set_shared_bridge(None)
-            await bridge.close()
+            try:
+                report["health"] = await diagnose(
+                    bridge,
+                    profile,
+                    report["bridge"],
+                    startup=report.get("addonStatus"),
+                    tool_call=report.get("tbStatusCall") or {},
+                )
+            finally:
+                await bridge.close()
 
     asyncio.run(probe())
 
@@ -336,7 +358,15 @@ def _print_doctor(report: dict) -> None:
         for extra in wrapped[1:]:
             print(f"    {extra}")
 
-    print("thunderbird-mcp doctor\n")
+    print(f"Thunderbird Doctor {VERSION}\n")
+    health = report["health"]
+    for check in health["checks"]:
+        target = f" ({check['target']})" if check.get("target") else ""
+        line(f"[{check['status'].upper()}] {check['code']}", check["message"] + target)
+        if check["impact"]:
+            paragraph(check["impact"] + " " + check["action"])
+    print("\nSummary  " + "  ".join(f"{v} {k}" for k, v in health["summary"].items()))
+    print()
     print("Python")
     line("version", report["python"])
     line("interpreter", report["executable"])
@@ -349,6 +379,8 @@ def _print_doctor(report: dict) -> None:
     versions = report.get("addonVersions") or {}
     line("add-on version (installed)", versions.get("installed") or "unknown")
     line("profile", report.get("profileSelected") or "NOT FOUND")
+    if report.get("profileError"):
+        paragraph(report["profileError"])
     if report.get("accountsOnDisk") is not None:
         line("accounts (from prefs.js)", report["accountsOnDisk"])
         line("outgoing servers", report["outgoingServersOnDisk"])
@@ -536,6 +568,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="MCP server for Thunderbird. With no subcommand, serves over stdio.",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging on stderr")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     subparsers = parser.add_subparsers(dest="command")
 
     def add_common(sub: argparse.ArgumentParser) -> None:
@@ -647,7 +680,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     # Bare `tbmcp` is how an MCP client launches us.
-    if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help", "-v", "--verbose")):
+    if not argv or (
+        argv[0].startswith("-") and argv[0] not in ("-h", "--help", "-v", "--verbose", "--version")
+    ):
         argv = ["serve", *argv]
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

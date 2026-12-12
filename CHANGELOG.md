@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.5.0 — 2026-12-12
+
+### Added
+
+- Thunderbird Doctor in `tb_doctor` and `tbmcp doctor`. Reports include account,
+  SMTP, Drafts, signature, index, operation and console checks with suggested
+  actions. Offline reports identify unverified checks. The CLI keeps its existing
+  bootstrap verification and exit codes.
+- `mail_draft_preview` checks proposed content and saved revisions. It flags
+  sender mismatches, empty fields, missing files, possible forgotten attachments
+  in Turkish and English, and absent or duplicate signatures.
+
+### Fixed
+
+- Native composition retains the selected identity's signature, formatting,
+  embedded logo and reply placement. Suppressing the quote keeps the signature.
+- `identity_set_signature` now selects inline mode for text and HTML. Thunderbird
+  uses the attachment switch for signature files. Disabling inline text while
+  retaining it is rejected with an explanation.
+
+### Compatibility
+
+- Update both halves for signature-aware drafts. `signature_mode="none"`
+  suppresses automatic insertion on a new draft. Saved body edits preserve the
+  signature by default. Use `add` to supply a missing signature and `replace`
+  to replace the complete body as in 1.4. Existing send permissions still apply.
+- Native editor checks also apply to creating drafts and opening compose windows.
+  Protected drafts and unsafe inline image edits retain their existing limits.
+  See the [1.5 workflow guide](docs/WORKFLOWS-1.5.md).
+
 ## 1.4.0 — 2026-11-01
 
 ### Added

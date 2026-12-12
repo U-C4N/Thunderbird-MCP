@@ -12,7 +12,52 @@
 
 TBX_MODULE_NAMES.push("identities");
 
+// attachSignature selects a FILE. Setting it for inline text makes Thunderbird
+// ignore htmlSigText. Keep this projection free of signature text and paths.
+function tbxSignatureInfo(identity, kind = "new") {
+  const file = identity.attachSignature;
+  const inline = Boolean(identity.htmlSigText?.trim());
+  const enabled = kind === "reply" ? identity.sigOnReply !== false :
+    kind === "forward" ? identity.sigOnForward !== false : true;
+  let problem = null;
+  if (file) {
+    try {
+      const source = identity.signature;
+      if (!source || !source.exists() || !source.isFile() || !source.isReadable() ||
+          source.fileSize === 0) {
+        problem = !source && inline ? "SIGNATURE_SOURCE_MISMATCH" : "SIGNATURE_FILE_MISSING";
+      }
+    } catch {
+      problem = "SIGNATURE_FILE_UNAVAILABLE";
+    }
+  }
+  return {
+    identityId: identity.key,
+    source: file ? "file" : !inline ? "none" : identity.htmlSigFormat ? "html" : "text",
+    expected: enabled && (file || inline),
+    enabled,
+    problem,
+    belowQuote: identity.sigBottom !== false,
+    replyOnTop: identity.replyOnTop,
+    suppressSeparator: Boolean(identity.suppressSigSep),
+  };
+}
+
 {
+  TBX_MODULES["identities.signatureInfo"] = async (params) => {
+    let identity = params.identityId ? H.identity(params.identityId) :
+      H.accounts.defaultAccount?.defaultIdentity;
+    if (!identity && !params.identityId) {
+      const identities = [...H.accounts.allIdentities];
+      if (identities.length === 1) identity = identities[0];
+    }
+    if (!identity) {
+      throw H.usage("No default sending identity. Select an identity_id.");
+    }
+    return { ...tbxSignatureInfo(identity, params.kind), email: identity.email,
+      composeHtml: identity.composeHtml, editorSupported: tbxDraftEditorSupported() };
+  };
+
   /** Typed nsIMsgIdentity properties we expose, with the coercion each needs.
    *  Keeping this table explicit is the point: it is both the allowlist for writes
    *  and the field list for reads, so the two can never drift apart. */
@@ -240,6 +285,9 @@ TBX_MODULE_NAMES.push("identities");
     if (text !== null && text !== undefined && filePath) {
       throw H.usage("pass either signature text or filePath, not both");
     }
+    if (params.attach === false && (text || (text == null && identity.htmlSigText))) {
+      throw H.usage("Thunderbird cannot disable inline text while retaining it. Use signature_mode=none for one draft or explicitly set signature to an empty string to clear it.");
+    }
 
     const warnings = [];
     if (filePath) {
@@ -249,7 +297,6 @@ TBX_MODULE_NAMES.push("identities");
         throw H.usage(`signature file does not exist: ${filePath}`);
       }
       identity.signature = file;
-      identity.setUnicharAttribute("sig_file", filePath);
       // A file signature and inline text are mutually exclusive; clearing the text
       // avoids Thunderbird appending both.
       identity.htmlSigText = "";
@@ -266,15 +313,11 @@ TBX_MODULE_NAMES.push("identities");
       }
       identity.htmlSigText = text;
       identity.htmlSigFormat = isHtml;
-      identity.signature = null;
-      identity.setUnicharAttribute("sig_file", "");
+      // Leave an inactive file reference alone. Some builds reject null
+      // assignments and nsIMsgIdentity owns the relative path preference.
     }
 
-    if (params.attach !== undefined && params.attach !== null) {
-      identity.attachSignature = Boolean(params.attach);
-    } else if (text || filePath) {
-      identity.attachSignature = true;
-    }
+    identity.attachSignature = Boolean(filePath) && params.attach !== false;
     if (params.belowQuote !== undefined && params.belowQuote !== null) {
       identity.sigBottom = Boolean(params.belowQuote);
     }

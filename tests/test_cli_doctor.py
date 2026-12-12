@@ -299,6 +299,8 @@ def test_the_json_report_compares_the_installed_add_on_with_the_source(
         "source": "1.3.0",
         "mismatch": True,
     }
+    assert report["health"]["status"] == "error"
+    assert {"BRIDGE", "ADDON_VERSION"} <= {c["code"] for c in report["health"]["checks"]}
     assert exit_code == 1
 
 

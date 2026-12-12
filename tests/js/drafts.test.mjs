@@ -20,6 +20,7 @@ function fixture(overrides = {}) {
   });
   const browser = {
     tbx: { async invoke(method, params) {
+      if (method === "identities.signatureInfo") return { expected: false };
       nativeCalls.push([method, params]);
       if (method === "drafts.inspect") return { openInComposer: state.open,
         editorSupported: !state.unpatched, editorRestriction: state.unpatched ? "Update Thunderbird." : null };
@@ -100,6 +101,7 @@ function fixture(overrides = {}) {
       outcome(result, mode) { return { messageId: result.messages[0]?.id, mode }; },
     },
   });
+  runInContext(ctx, "background/handlers/signatures.js");
   runInContext(ctx, "background/handlers/drafts.js");
   const call = (method, params = {}) => ctx.tbxRegistry.invoke("compose." + method, params);
   return { state, nativeCalls, call, browser };

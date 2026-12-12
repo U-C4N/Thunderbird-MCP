@@ -5,8 +5,10 @@ import { fakeLog, loadScript, runInContext } from "./harness.mjs";
 function fixture(headless = false) {
   const calls = { sends: 0, saves: 0, closed: 0 };
   const browser = {
+    tbx: { async appInfo() { return { draftEditorSupported: true }; } },
     messages: {},
     compose: {
+      async getComposeDetails() { return {}; },
       async beginNew() { return { id: 20 }; },
       async sendMessage() { calls.sends++; throw new Error("SMTP accepted, Sent copy failed"); },
       async saveMessage() { calls.saves++; throw new Error("save unavailable"); },
@@ -15,7 +17,9 @@ function fixture(headless = false) {
     tabs: { async remove() { calls.closed++; } },
   };
   if (headless) browser.messages.sendMessage = browser.compose.sendMessage;
-  const context = loadScript("background/registry.js", { browser, tbxLog: fakeLog() });
+  const context = loadScript("background/registry.js", {
+    browser, tbxLog: fakeLog(), tbxSignatures: { async fresh() { return "not_required"; } },
+  });
   runInContext(context, "background/handlers/compose.js");
   return { calls, browser, run: (mode, details = {}) => context.tbxRegistry.invoke("compose.send", { mode, to: ["to@example.invalid"], body: "test", ...details }) };
 }

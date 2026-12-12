@@ -10,11 +10,11 @@ mutating tools are `set`/`create`/`update`/`delete`/`send`/`run`.
 Toolset membership drives `--toolsets`. **Default set**: `mail`, `folders`,
 `compose`, `search`, `admin`. Everything else is opt-in.
 
-As built: **124 tools** over 10 toolsets, backed by **149 add-on bridge methods**
-(72 background handlers and 77 privileged forwards). Daemon-local operation RPCs
-are separate from those add-on counts. `--read-only` leaves 54 tools. Counts per
-owning toolset — mail 21, folders 15, compose 9, search 7, contacts 13, calendar 12,
-filters 8, accounts 18, settings 11, admin 10. Mail/compose-only configurations also
+As built: **126 tools** over 10 toolsets, backed by **151 add-on bridge methods**
+(72 background handlers and 79 privileged forwards). Daemon-local operation RPCs
+are separate from those add-on counts. `--read-only` leaves 56 tools. Counts per
+owning toolset — mail 21, folders 15, compose 10, search 7, contacts 13, calendar 12,
+filters 8, accounts 18, settings 11, admin 11. Mail/compose-only configurations also
 include the three operation observers/cancellation tools normally listed under
 admin, without duplicates. `tbmcp tools --toolsets all` prints the live list.
 
@@ -78,14 +78,16 @@ conversation was found.
 | `mail_send` | `compose.send` for an unkeyed draft; otherwise `daemon.operations.submit` | **draft by default**; `mode=draft\|send\|later`; gated, `OUTBOUND` |
 | `mail_reply` | `compose.reply` for an unkeyed draft; otherwise `daemon.operations.submit` | `reply_all`, quoting honoured |
 | `mail_forward` | `compose.forward` for an unkeyed draft; otherwise `daemon.operations.submit` | inline or attached |
+| `mail_draft_preview` | `daemon.drafts.get`, `x.identities.signatureInfo`, `x.files.stat` | proposed fields or saved revision, no editor |
 | `mail_draft_save` | `compose.save` | draft or template |
 | `mail_compose_open` | `compose.open` | opens a window for the user to finish |
 | `mail_send_status` | `compose.status` | outbox / send-later queue |
 | `mail_draft_get` | `daemon.drafts.get` → `compose.draftGet` | saved draft, persistent reference and content revision |
-| `mail_draft_update` | `daemon.operations.submit` → `compose.draftUpdate` | expected revision + request key; preserves identity/format |
+| `mail_draft_update` | `daemon.operations.submit` → `compose.draftUpdate` | expected revision + request key; preserves identity, format and signature |
 | `mail_draft_send` | `daemon.operations.submit` → `compose.draftSend` | gated; expected revision + request key; send or Outbox |
 
-`compose.send` uses `messages.sendMessage`, which sends without opening a compose
+Drafts use the native composer and [signature modes](WORKFLOWS-1.5.md).
+For immediate delivery `compose.send` uses `messages.sendMessage`, which sends without opening a compose
 window, and falls back to `compose.beginNew` + `sendMessage(tabId)` when that is
 unavailable. HTML bodies are supported; pass `is_html`.
 
@@ -196,6 +198,7 @@ denylist, because that is the only layer with real privilege.
 
 | Tool | Bridge method | Notes |
 | --- | --- | --- |
+| `tb_doctor` | `daemon.status`, `x.admin.doctor`, offline profile | grouped checks and recommendations |
 | `tb_status` | `daemon.status` | is Thunderbird attached, which halves loaded |
 | `tb_wait` | `daemon.waitForThunderbird` | block until it connects |
 | `tb_events` | `daemon.events` | non-consuming event pages; session cursor, gap and resync metadata |

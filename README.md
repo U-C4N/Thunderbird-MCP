@@ -1,8 +1,8 @@
 [![CI](https://github.com/U-C4N/Thunderbird-MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/U-C4N/Thunderbird-MCP/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.4.0-0A84FF)](https://github.com/U-C4N/Thunderbird-MCP/releases/tag/v1.4.0)
+[![Version](https://img.shields.io/badge/version-1.5.0-0A84FF)](CHANGELOG.md)
 [![Thunderbird](https://img.shields.io/badge/Thunderbird-128%2B-0A84FF)](https://www.thunderbird.net/)
 [![Python](https://img.shields.io/badge/python-3.11%20%E2%80%93%203.14-blue)](https://www.python.org/)
-[![Tools](https://img.shields.io/badge/tools-124-brightgreen)](docs/TOOL-REFERENCE.md)
+[![Tools](https://img.shields.io/badge/tools-126-brightgreen)](docs/TOOL-REFERENCE.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 # Thunderbird MCP
@@ -14,40 +14,88 @@ same Thunderbird you have open.
 
 Built for **Claude Code** and **Codex CLI**, and able to serve both at once.
 
-## What is new in 1.4.0
+## Install with Codex
 
-- **Continue a saved draft.** Read its current revision, edit the actual draft and
-  send the reviewed version. User-owned compose windows remain untouched.
-- **Preview, apply and undo a batch.** Freeze a selection before changing flags,
-  tags or moving mail within an account. Later user edits become conflicts.
-- **Know what a search covered.** Stable conversation/search pages carry coverage
-  and truncation information; an unavailable index does not silently change the query.
-- **Find possible follow-ups.** Inspect outgoing conversations with no observed
-  human reply, with header evidence and explicit limits.
-- **Save selected attachments together.** Preview filenames and sizes, then
-  export without overwriting existing files.
-- **Inspect uncertain work.** Seven-day local operation history and runtime
-  receipts replace blind retries after a lost reply. Event pages no longer skip
-  buffered notifications.
+**The installer includes the Thunderbird add-on.** Have Python 3.11–3.14
+available and open Thunderbird 128+ at least once to create a profile.
+**Save any open drafts first.** The installer closes and restarts Thunderbird
+to install the bridge in the default profile.
 
-Thunderbird 128 remains the minimum. Reading a saved draft works on 128.0;
-editing or sending it requires **128.4.3 or newer on the 128 ESR branch**, or
-**133.0b3 or newer** on the main release line.
+For a full Codex install, use `python bootstrap.py --clients codex --json`
+from the repository root or copy this request into Codex.
 
-See the [workflow guide](docs/WORKFLOWS-1.4.md), [validation results](docs/VALIDATION-1.4.md)
-and [changelog](CHANGELOG.md).
+```text
+Install Thunderbird MCP and its Thunderbird add-on for Codex only.
+Use the current Thunderbird-MCP checkout if open, otherwise clone
+https://github.com/U-C4N/Thunderbird-MCP and enter the repository.
+Run python bootstrap.py --clients codex --json from the repository root.
+Check that "ok" is true and the addon, clients and verify steps all report "ok".
+If installation fails, show the failed step, its detail and next_command.
+```
+
+<details>
+<summary>Türkçe kurulum talimatı</summary>
+
+**Önce açık taslaklarınızı kaydedin.** Kurulum, eklentiyi varsayılan profile
+eklerken Thunderbird’ü yeniden başlatır. Aşağıdaki metni Codex’e yapıştırın.
+
+```text
+Thunderbird MCP’yi Thunderbird eklentisiyle birlikte yalnızca Codex için kur.
+Thunderbird-MCP projesi açıksa bu klasörü kullan. Değilse
+https://github.com/U-C4N/Thunderbird-MCP deposunu klonla ve klasörüne gir.
+Proje kökünde python bootstrap.py --clients codex --json komutunu çalıştır.
+"ok" değerinin true olduğunu ve addon, clients, verify adımlarının her birinin
+"ok" döndürdüğünü doğrula. Hata varsa başarısız adımı, nedenini ve next_command
+alanındaki öneriyi göster.
+```
+
+Kurulum tamamlanınca Codex’i yeniden başlatın ve “`tb_status` ile bağlantıyı
+kontrol et, `tb_doctor` ile bulunan sorunları özetle” diye sorun.
+
+</details>
+
+Bootstrap installs the Python server, runs `tbmcp install-addon --yes`,
+registers the server with Codex and checks the live connection with Thunderbird
+Doctor. Running `pip install` or `tbmcp setup codex` alone leaves the add-on
+uninstalled on a new machine.
+
+**Restart Codex** to load the new tools. Then ask *“Run `tb_status` and
+summarize any issues reported by `tb_doctor`.”*
+
+## What is new in 1.5.0
+
+- **Keep the sender's signature.** Drafts and compose windows use the selected
+  identity's native formatting, logo and reply preferences. Supply just the
+  message text. Editing a saved draft keeps its existing signature by default.
+- **Preview a draft.** Use `mail_draft_preview` to check the sender, recipients,
+  subject, content and attachments before saving or to review a saved revision.
+- **Run Thunderbird Doctor.** Ask the agent to call `tb_doctor`, or run
+  `tbmcp doctor` for a health report with suggested steps. It checks local
+  settings and recent errors without changing the account or sending test mail.
+
+To upgrade both the server and the bridge, rerun the [installer](#install-with-codex)
+from the updated checkout and restart your MCP client. If you updated the
+Python package manually, run `tbmcp install-addon` too. Native composition needs
+Thunderbird 128.4.3 or newer on the 128 ESR branch, or 133.0b3 and newer on the
+main release line. Saved drafts remain readable on 128.0.
+
+See the [1.5 guide and validation](docs/WORKFLOWS-1.5.md),
+[operation and recovery guide](docs/WORKFLOWS-1.4.md) and [changelog](CHANGELOG.md).
 
 ## Quick start
+
+To install from a terminal, save your drafts first. Thunderbird will restart.
 
 ```bash
 git clone https://github.com/U-C4N/Thunderbird-MCP
 cd Thunderbird-MCP
-python bootstrap.py --clients claude-code,codex
+python bootstrap.py --clients codex
 ```
 
-One command builds the environment, installs the add-on (Thunderbird restarts
-once), registers the clients you name and verifies the chain. Re-running it is safe.
-Agents can parse `python bootstrap.py --json` instead of the human output.
+Use `--clients claude-code` for Claude Code or `--clients claude-code,codex`
+for both. Restart the selected clients after installation. To preview the steps
+without changing anything, add `--dry-run`. A preview skips verification, so the
+JSON report shows `"ok": false`.
 
 Then ask your agent something — *"what did the accountant say about VAT in June?"*,
 *"archive everything from newsletters older than a month"*, *"draft a reply to the
@@ -68,7 +116,7 @@ Zed. Use `python -m tbmcp serve` as the command, with an absolute interpreter pa
 | **Collect files** | freeze attachment selections and export with non-overwriting writes and per-file outcomes |
 | **Configure** | server ports and security, identities and signatures, SMTP servers, junk handling, ~5,700 preferences — every write reports the old value so it can be undone |
 | **Automate** | create, reorder and run message filters; events and tasks on the calendar |
-| **Diagnose** | `tb_status`, `tb_diagnostics`, `tb_console` and `tbmcp doctor` say what is wrong and what to do |
+| **Diagnose** | `tb_doctor`, `tb_status`, `tb_diagnostics`, `tb_console` and `tbmcp doctor` say what is wrong and what to do |
 
 ## Safety
 
@@ -91,7 +139,7 @@ tbmcp tools --toolsets all              # list what would be registered
 ```
 
 <!-- BEGIN GENERATED TOOL CATALOGUE -->
-124 tools across 10 toolsets; 54 of them read-only.
+126 tools across 10 toolsets; 56 of them read-only.
 Full signatures in [docs/TOOL-REFERENCE.md](docs/TOOL-REFERENCE.md).
 
 <details>
@@ -147,7 +195,7 @@ Full signatures in [docs/TOOL-REFERENCE.md](docs/TOOL-REFERENCE.md).
 </details>
 
 <details>
-<summary><b><code>compose</code></b> — 9 tools · on by default — Sending, replying, forwarding, drafts and templates.</summary>
+<summary><b><code>compose</code></b> — 10 tools · on by default — Sending, replying, forwarding, drafts and templates.</summary>
 
 | Tool | | What it does |
 | --- | --- | --- |
@@ -155,6 +203,7 @@ Full signatures in [docs/TOOL-REFERENCE.md](docs/TOOL-REFERENCE.md).
 | `mail_reply` | **destructive** | Reply to a message. Saves a reviewable draft unless `mode="send"` |
 | `mail_forward` | **destructive** | Forward a message. Saves a reviewable draft unless `mode="send"` |
 | `mail_draft_save` | write | Save a message without sending it, as a draft or a template |
+| `mail_draft_preview` | read | Review recipients, sender, content, signature, files and warnings without saving |
 | `mail_draft_get` | read | Read a saved draft and its revision without opening a composer |
 | `mail_draft_update` | write | Update the saved draft only if its reviewed revision is still current |
 | `mail_draft_send` | **destructive** | Send exactly the saved draft revision the user reviewed, or queue it |
@@ -281,13 +330,14 @@ Full signatures in [docs/TOOL-REFERENCE.md](docs/TOOL-REFERENCE.md).
 </details>
 
 <details>
-<summary><b><code>admin</code></b> — 10 tools · on by default — Connection status, events, diagnostics and the error console.</summary>
+<summary><b><code>admin</code></b> — 11 tools · on by default — Connection status, events, diagnostics and the error console.</summary>
 
 | Tool | | What it does |
 | --- | --- | --- |
 | `tb_operation_status` | read | Inspect a queued, completed or uncertain operation without repeating it |
 | `tb_operation_list` | read | List this profile's local, body-free operation history for the last seven days |
 | `tb_operation_cancel` | write | Stop steps not yet started. A send already dispatched cannot be recalled |
+| `tb_doctor` | read | Diagnose the bridge, accounts, SMTP settings, signatures, drafts, index and recent errors |
 | `tb_status` | read | Whether Thunderbird is attached, and which halves of the add-on loaded |
 | `tb_wait` | read | Block until Thunderbird attaches to the bridge, then report status |
 | `tb_events` | read | Read buffered Thunderbird notifications: new mail, folder and account changes |
@@ -321,9 +371,9 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 
 ## When something is wrong
 
-Run `tbmcp doctor`. It checks every link — Python, the profile, the add-on that is
-installed versus the one in this package, the daemon, the handshake from both sides —
-and names the broken one with the command that fixes it.
+Run `tbmcp doctor` or ask for `tb_doctor`. Read the checks for suggested actions.
+In `tbmcp doctor --json`, `health.status` covers all findings. The existing `ok`
+field and exit code still describe the MCP connection test used by the installer.
 
 | Symptom | What to do |
 | --- | --- |
@@ -339,7 +389,7 @@ files; `tb_console` returns the add-on's `[tbmcp]` lines as a tool.
 
 ## Requirements
 
-Thunderbird 128 or newer (verified on 155), Python 3.11–3.14, Windows, macOS or Linux
+Thunderbird 128 or newer (1.5 tested on 162.0), Python 3.11–3.14, Windows, macOS or Linux
 including Snap and Flatpak Thunderbird.
 
 ## Development

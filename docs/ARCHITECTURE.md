@@ -134,11 +134,13 @@ metadata, retaining the runtime/id only as a hint. Resolution requires a unique
 match in that expected folder. It does not broaden into a mailbox-wide scan after a
 folder rename or move. Each successful move captures a fresh destination reference.
 
-### Feature boundaries in 1.4.0
+### Feature boundaries in 1.5.0
 
 | Feature | Ownership and limit |
 | --- | --- |
-| Saved drafts | The background handler reads MIME and a revision bracket; the experiment opens Thunderbird's native draft editor and owns its temporary edit guards. Body text is limited to 200,000 characters and raw input to 64 MiB. Protected, ambiguous or unsupported drafts are read-only. |
+| Thunderbird Doctor | The add-on checks native configuration and groups recent errors locally. Python combines these observations with daemon state and a partial profile fallback for CLI and MCP callers. |
+| Signature handling | The bridge opens the native editor with the chosen sender before inserting authored content. It checks signature placement and content before saving. The read-only preview inspects proposed fields or a saved MIME snapshot. |
+| Saved drafts | The background handler reads MIME and a revision bracket. The experiment opens Thunderbird's native draft editor and owns its temporary edit guards. Body text is limited to 200,000 characters and raw input to 64 MiB. Protected, ambiguous or unsupported drafts are read-only. |
 | Batch apply/undo | Preview freezes at most 500 unique messages for mark/tag or same-account move. Undo touches only verified successes and checks that the fields it would restore still match the recorded post-change state. |
 | Search/conversation | The background snapshot store wraps Gloda; legacy `x.gloda.*` remains available for older clients. At most 1,000 rows per snapshot, 16 snapshots and a 32 MiB serialized-content budget, with a five-minute expiry. |
 | Reply follow-ups | A bounded read examines at most 500 outgoing messages / 100 indexed conversations, with four concurrent conversations and a 60-second budget. It returns evidence-backed candidates, never sends a follow-up. |

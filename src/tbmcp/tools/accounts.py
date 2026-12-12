@@ -472,8 +472,9 @@ def register(reg: Registrar) -> None:
 
         Pass `signature` for inline text (set `is_html` when it contains markup), or
         `file_path` for a signature file on this machine — the two are mutually
-        exclusive in Thunderbird. `attach=false` keeps the text but stops appending
-        it; `below_quote` controls whether the signature sits under a quoted reply.
+        exclusive in Thunderbird. `attach=false` disables a file signature. To clear
+        inline text explicitly pass an empty signature. To omit a signature on one
+        draft use signature_mode="none". `below_quote` controls reply placement.
         """
         guard_write("change signatures")
         if signature is not None and file_path:

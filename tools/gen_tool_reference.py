@@ -165,14 +165,14 @@ def splice_readme(block: str) -> bool:
     updated = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END), block, text, flags=re.DOTALL)
     if updated == text:
         return False
-    README.write_text(updated, encoding="utf-8")
+    README.write_text(updated, encoding="utf-8", newline="\n")
     return True
 
 
 def main() -> int:
     per_toolset = asyncio.run(collect())
     REFERENCE.parent.mkdir(parents=True, exist_ok=True)
-    REFERENCE.write_text(render_reference(per_toolset), encoding="utf-8")
+    REFERENCE.write_text(render_reference(per_toolset), encoding="utf-8", newline="\n")
     total = sum(len(rows) for rows in per_toolset.values())
     print(f"wrote {REFERENCE.relative_to(ROOT)} ({total} tools)")
     if splice_readme(render_readme_catalogue(per_toolset)):

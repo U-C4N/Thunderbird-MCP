@@ -10,10 +10,14 @@ guess at a timeout.
 # must evaluate at definition time so `Gate(...)` produces a real
 # `Annotated[Consent, Resolve(...)]` rather than a string the SDK has to re-evaluate.
 
+import configparser
 from typing import Any, Literal
 
+from ..bridge import shared_bridge
+from ..doctor import diagnose
 from ..errors import TbmcpError, UsageError
 from ..handshake import describe_handshake
+from ..profile import find_profile
 from ..safety import DESTRUCTIVE, MUTATING, Gate, guard_write, large_output, require
 from ..server import Registrar
 from ._common import call, changed, clamp, one_of, page
@@ -37,6 +41,20 @@ def register(reg: Registrar) -> None:
     register_operations(reg)
     # ------------------------------------------------------------- daemon-local
 
+    @reg.read_tool(title="Thunderbird Doctor", meta=large_output())
+    async def tb_doctor() -> dict[str, Any]:
+        """Diagnose the bridge, accounts, SMTP settings, signatures, drafts, index and recent errors.
+
+        Returns checks with status, impact and suggested actions. Uses the selected
+        profile when live inspection is unavailable. Never repairs, sends mail or
+        connects to mail servers. Console text and signature content stay private.
+        """
+        try:
+            profile = find_profile(reg.settings.profile)
+        except (configparser.Error, OSError, ValueError):
+            profile = None
+        return await diagnose(shared_bridge(), profile)
+
     @reg.read_tool(title="Thunderbird connection status")
     async def tb_status() -> dict[str, Any]:
         """Whether Thunderbird is attached, and which halves of the add-on loaded.
@@ -50,6 +68,7 @@ def register(reg: Registrar) -> None:
         expected_features = (
             "operationsV1",
             "draftEditNative",
+            "draftSignaturesV1",
             "batchUndoV1",
             "snapshotSearchV1",
             "followupsV1",

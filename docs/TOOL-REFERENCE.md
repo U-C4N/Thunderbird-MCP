@@ -1,6 +1,6 @@
 # Tool reference
 
-All 124 tools, generated from the code by `tools/gen_tool_reference.py`.
+All 126 tools, generated from the code by `tools/gen_tool_reference.py`.
 Do not edit by hand.
 
 `read` tools do not modify mail or export files and are the only ones registered under
@@ -410,7 +410,7 @@ Parameters: folder_id, account_id, confirm
 
 *(bold means required; `confirm` is the confirmation gate)*
 
-## `compose` — 9 tools *(in the default toolset)*
+## `compose` — 10 tools *(in the default toolset)*
 
 Sending, replying, forwarding, drafts and templates.
 
@@ -424,7 +424,10 @@ asks for confirmation, because the identical call with `mode="send"` would
 deliver it. Set `reply_to_message_id` to thread the message under an existing
 one — but `mail_reply` is usually what you want, since it also quotes.
 
-Parameters: **to**, **subject**, **body**, cc, bcc, is_html, attachments, identity_id, mode, request_key, reply_to_message_id, priority, return_receipt, delivery_format, custom_headers, confirm, dry_run_only
+Drafts use the selected identity's native signature. Supply only the
+message text. Use signature_mode="none" to omit the automatic signature.
+
+Parameters: **to**, **subject**, **body**, cc, bcc, is_html, attachments, identity_id, signature_mode, mode, request_key, reply_to_message_id, priority, return_receipt, delivery_format, custom_headers, confirm, dry_run_only
 
 *(bold means required; `confirm` is the confirmation gate)*
 
@@ -437,7 +440,10 @@ Thunderbird derives the recipients, the subject and the quoted original;
 answers the mailing list. Passing `cc` replaces the addresses Thunderbird
 derived, so leave it unset unless that is the intent.
 
-Parameters: **message_id**, **body**, reply_all, reply_to_list, quote_original, is_html, subject, cc, bcc, attachments, identity_id, mode, request_key, confirm
+Drafts use the selected identity's native signature. Supply only the
+message text. Use signature_mode="none" to omit the automatic signature.
+
+Parameters: **message_id**, **body**, reply_all, reply_to_list, quote_original, is_html, subject, cc, bcc, attachments, identity_id, signature_mode, mode, request_key, confirm
 
 *(bold means required; `confirm` is the confirmation gate)*
 
@@ -449,7 +455,10 @@ Forward a message. Saves a reviewable draft unless `mode="send"`.
 `.eml`, which preserves the headers a recipient may need. `body` is your
 covering note and goes above the forwarded text.
 
-Parameters: **message_id**, **to**, body, forward_as, cc, bcc, subject, is_html, attachments, identity_id, mode, request_key, confirm
+Drafts use the selected identity's native signature. Supply only the
+message text. Use signature_mode="none" to omit the automatic signature.
+
+Parameters: **message_id**, **to**, body, forward_as, cc, bcc, subject, is_html, attachments, identity_id, signature_mode, mode, request_key, confirm
 
 *(bold means required; `confirm` is the confirmation gate)*
 
@@ -462,7 +471,22 @@ thing to produce when you want the user to review before anything is sent.
 A template is the reusable kind: Thunderbird keeps it in Templates and opens
 a copy when the user picks it. Recipients are optional here, unlike a send.
 
-Parameters: subject, body, to, cc, bcc, kind, is_html, attachments, identity_id
+Drafts use the selected identity's native signature. Supply only the
+message text. Use signature_mode="none" to omit the automatic signature.
+
+Parameters: subject, body, to, cc, bcc, kind, is_html, attachments, identity_id, signature_mode
+
+*(bold means required; `confirm` is the confirmation gate)*
+
+### `mail_draft_preview` · read
+
+Review recipients, sender, content, signature, files and warnings without saving.
+
+Supply a message_id or draft_ref to inspect a saved revision, or new draft
+fields to predict the signature and check attachment paths without opening
+a composer. expected_identity_id checks the sender in either case.
+
+Parameters: message_id, draft_ref, subject, body, to, cc, bcc, is_html, attachments, identity_id, signature_mode, expected_identity_id
 
 *(bold means required; `confirm` is the confirmation gate)*
 
@@ -483,14 +507,16 @@ Parameters: message_id, draft_ref
 Update the saved draft only if its reviewed revision is still current.
 
 Omitted fields stay unchanged; an empty recipient list clears that field.
-Body replaces the complete body, including any signature, in its existing
-format. Sender identity cannot change. If the user's composer is open,
+Supply authored text in the existing format. Preserve keeps the saved
+signature and warns if absent. Use signature_mode="add" to insert a missing
+account signature, or "replace" for the entire body including quotes and
+signature. Sender identity cannot change. If the user's composer is open,
 return DRAFT_BUSY and leave the window for the user to save or close.
 Reuse request_key to retrieve an operation without applying it twice.
 `changes` accepts subject, body, to, cc, bcc, add_attachments and
 remove_attachment_refs. Separate fields are aliases; use one form only.
 
-Parameters: **draft_ref**, **expected_revision**, **request_key**, changes, subject, body, to, cc, bcc, add_attachments, remove_attachment_refs
+Parameters: **draft_ref**, **expected_revision**, **request_key**, changes, subject, body, to, cc, bcc, add_attachments, remove_attachment_refs, signature_mode
 
 *(bold means required; `confirm` is the confirmation gate)*
 
@@ -515,7 +541,10 @@ when the user declined a send: they get the draft in front of them with the
 cursor in it. Nothing is sent or saved, and the user sees the window appear,
 so this is not gated.
 
-Parameters: to, subject, body, cc, bcc, is_html, attachments, identity_id, reply_to_message_id, forward_message_id, reply_all, quote_original
+Drafts use the selected identity's native signature. Supply only the
+message text. Use signature_mode="none" to omit the automatic signature.
+
+Parameters: to, subject, body, cc, bcc, is_html, attachments, identity_id, signature_mode, reply_to_message_id, forward_message_id, reply_all, quote_original
 
 *(bold means required; `confirm` is the confirmation gate)*
 
@@ -1173,8 +1202,9 @@ Replace an identity's signature text, or point it at a file.
 
 Pass `signature` for inline text (set `is_html` when it contains markup), or
 `file_path` for a signature file on this machine — the two are mutually
-exclusive in Thunderbird. `attach=false` keeps the text but stops appending
-it; `below_quote` controls whether the signature sits under a quoted reply.
+exclusive in Thunderbird. `attach=false` disables a file signature. To clear
+inline text explicitly pass an empty signature. To omit a signature on one
+draft use signature_mode="none". `below_quote` controls reply placement.
 
 Parameters: **identity_key**, signature, is_html, file_path, attach, below_quote, confirm, dry_run_only
 
@@ -1375,7 +1405,7 @@ Parameters: search, only_secret
 
 *(bold means required; `confirm` is the confirmation gate)*
 
-## `admin` — 10 tools *(in the default toolset)*
+## `admin` — 11 tools *(in the default toolset)*
 
 Connection status, events, diagnostics and the error console.
 
@@ -1402,6 +1432,16 @@ Stop steps not yet started. A send already dispatched cannot be recalled.
 Parameters: **operation_id**
 
 *(bold means required; `confirm` is the confirmation gate)*
+
+### `tb_doctor` · read
+
+Diagnose the bridge, accounts, SMTP settings, signatures, drafts, index and recent errors.
+
+Returns checks with status, impact and suggested actions. Uses the selected
+profile when live inspection is unavailable. Never repairs, sends mail or
+connects to mail servers. Console text and signature content stay private.
+
+Parameters: *none*
 
 ### `tb_status` · read
 

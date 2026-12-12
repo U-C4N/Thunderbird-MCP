@@ -775,6 +775,15 @@ class Daemon:
         session = self.session
         if session is None:
             raise self._not_connected()
+        if (
+            method.startswith("compose.")
+            and params.get("signatureMode")
+            and not (session.capabilities.get("features", {}).get("draftSignaturesV1"))
+        ):
+            raise BlockedError(
+                "Signature-safe drafts require the 1.5 bridge. Run tbmcp install-addon.",
+                code="UNSUPPORTED_CAPABILITY",
+            )
         journal = self.operations().journal
         journal.set_barrier(
             {

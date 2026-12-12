@@ -50,6 +50,7 @@ RECEIPT_KEYS = {
     "sent",
     "queued",
     "saved",
+    "signatureStatus",
     "previous",
     "current",
     "desired",
@@ -110,7 +111,10 @@ def safe_data(value: Any) -> Any:
 
 
 def receipt(value: dict) -> dict:
-    return safe_data({k: v for k, v in value.items() if k in RECEIPT_KEYS})
+    result = safe_data({k: v for k, v in value.items() if k in RECEIPT_KEYS})
+    if result.get("signatureStatus") == "missing":
+        result["warnings"] = ["SIGNATURE_MISSING"]
+    return result
 
 
 def _windows_private_paths(paths: list[Path]) -> None:
@@ -746,6 +750,20 @@ class Operations:
     @staticmethod
     def _error_receipt(exc: Exception) -> dict:
         result = {"code": getattr(exc, "code", None) or "OPERATION_FAILED"}
+        if result["code"] in {
+            "SIGNATURE_UNVERIFIED",
+            "SIGNATURE_MISSING",
+            "SIGNATURE_FILE_MISSING",
+            "SIGNATURE_FILE_UNAVAILABLE",
+            "SIGNATURE_SOURCE_MISMATCH",
+            "DUPLICATE_SIGNATURE",
+            "DRAFT_QUOTE_CONFLICT",
+            "IDENTITY_MISMATCH",
+        }:
+            result["reason"] = (
+                "The sender, signature or quote could not be preserved. "
+                "Run tb_doctor and check the message in Thunderbird before saving."
+            )
         extra = getattr(exc, "extra", {})
         if isinstance(extra.get("recoveryWindowOpen"), bool):
             result["recoveryWindowOpen"] = extra["recoveryWindowOpen"]

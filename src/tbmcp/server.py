@@ -36,6 +36,8 @@ Notes that will save you a round trip:
   index) plus structured filters, and paginates; prefer it over listing folders.
 - IDs are opaque and only valid while Thunderbird stays open. Re-query rather than
   reusing an ID from an earlier session.
+- Drafts automatically include the sender's Thunderbird signature. Supply just
+  the authored body. Use mail_draft_preview before saving or to check the result.
 - Use mail_draft_get/update/send to continue a saved draft, and mail_batch_preview
   before a reversible batch. Inspect tb_operation_status after an uncertain write;
   never blindly repeat a send, move or attachment export.
@@ -47,6 +49,7 @@ Notes that will save you a round trip:
 - Settings live in two places: `pref_*` for global preferences and `account_*` for
   per-account server/identity configuration. Read before writing; both report the
   old value so you can undo.
+- Use tb_doctor to diagnose accounts, signatures and bridge failures.
 - If a tool reports that Thunderbird is not connected, tell the user to start
   Thunderbird; if it says the add-on is missing, tell them to run
   `tbmcp install-addon`.
@@ -210,4 +213,4 @@ def _version() -> str:
 
         return version("thunderbird-mcp")
     except Exception:
-        return "1.4.0"
+        return "1.5.0"

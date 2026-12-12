@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thunderbird MCP Bridge",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Lets a local MCP server drive this Thunderbird: mail, folders, contacts, calendar, filters and settings.",
   "author": "thunderbird-mcp",
   "browser_specific_settings": {
@@ -30,6 +30,7 @@
       "background/handlers/operations.js",
       "background/handlers/privileged.js",
       "background/handlers/search.js",
+      "background/handlers/signatures.js",
       "background/handlers/tags.js",
       "background/events.js",
       "background/transport.js",

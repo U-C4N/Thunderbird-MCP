@@ -56,7 +56,13 @@ class FakeBridge:
         return self.default
 
     async def status(self) -> dict[str, Any]:
-        return {"connected": self.connected, "thunderbird": {"experiment": True}}
+        return {
+            "connected": self.connected,
+            "thunderbird": {
+                "experiment": True,
+                "capabilities": {"features": {"draftSignaturesV1": True}},
+            },
+        }
 
     async def require_thunderbird(self, *, wait: float = 0.0) -> dict[str, Any]:
         return await self.status()

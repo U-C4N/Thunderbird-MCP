@@ -9,6 +9,8 @@ READ_METHODS = frozenset(
         "x.accounts.copiesAndFolders",
         "x.accounts.identities",
         "x.identities.get",
+        "x.identities.signatureInfo",
+        "x.admin.doctor",
         "x.calendar.listItems",
         "x.calendar.getItem",
         "compose.status",

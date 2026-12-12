@@ -17,7 +17,8 @@ reads annotations prompts even when its policy would otherwise auto-approve.
 import re
 from typing import Any, Literal
 
-from ..errors import UsageError
+from ..errors import UnsupportedError, UsageError
+from ..preview import draft_preview
 from ..safety import (
     MUTATING,
     OUTBOUND,
@@ -27,7 +28,7 @@ from ..safety import (
     require,
 )
 from ..server import Registrar
-from ._common import call, clamp, dry_run, message_summary, one_of, page
+from ._common import call, clamp, dry_run, message_summary, one_of, page, status
 
 MODES = ("draft", "send", "later")
 
@@ -40,6 +41,7 @@ _MAILBOX = re.compile(r"^[^\s@<>,;]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.
 #: model gets a fixable message instead of an ExtensionError from inside the add-on.
 _HEADER_NAME = re.compile(r"^(?:X-(?!Mozilla-)[A-Za-z0-9-]+|MSIP_Labels)$", re.IGNORECASE)
 
+SignatureMode = Literal["auto", "none"]
 Priority = Literal["lowest", "low", "normal", "high", "highest"]
 DeliveryFormat = Literal["auto", "plaintext", "html", "both"]
 
@@ -183,9 +185,13 @@ def _result(raw: dict[str, Any], mode: str, **extra: Any) -> dict[str, Any]:
         payload["note"] = (
             f"Nothing was sent. The message is saved as a {mode}"
             + (f" in {folder}" if folder else "")
-            + ". Tell the user it is waiting for them to read over, and repeat the call "
-            'with mode="send" only once they have agreed.'
+            + "."
         )
+        if mode == "draft":
+            payload["note"] += (
+                " Review the saved revision with mail_draft_preview. After approval, "
+                "use mail_draft_send to send that exact draft with its signature."
+            )
     elif mode == "later":
         payload["note"] = (
             "Queued in the Outbox and not yet delivered. Thunderbird sends it on the "
@@ -193,6 +199,8 @@ def _result(raw: dict[str, Any], mode: str, **extra: Any) -> dict[str, Any]:
         )
     else:
         payload["note"] = "Sent. It has left the machine and cannot be recalled."
+    if "signatureStatus" in raw:
+        payload["signatureStatus"] = raw["signatureStatus"]
     payload.update(extra)
     return payload
 
@@ -205,7 +213,23 @@ def _request_key(value: str | None, *, required: bool = False) -> str | None:
     return value
 
 
+async def _require_signatures() -> None:
+    # An older daemon forwards extra fields unchanged, and a pre-1.5 add-on
+    # would silently discard them. Check on both sides of the daemon boundary.
+    state = await status()
+    if not state.get("connected"):
+        state = await call("daemon.waitForThunderbird", {"timeout": 15}, timeout=20)
+    features = ((state.get("thunderbird") or {}).get("capabilities") or {}).get("features") or {}
+    if not features.get("draftSignaturesV1"):
+        raise UnsupportedError(
+            "Safe drafts need the 1.5 bridge. Run tbmcp install-addon and restart Thunderbird.",
+            code="UNSUPPORTED_CAPABILITY",
+        )
+
+
 async def _deliver(kind: str, params: dict[str, Any], mode: str, request_key: str | None):
+    if mode == "draft":
+        await _require_signatures()
     if mode in ("send", "later") or request_key is not None:
         return await call(
             "daemon.operations.submit",
@@ -238,6 +262,7 @@ def register(reg: Registrar) -> None:
         is_html: bool = False,
         attachments: list[str] | None = None,
         identity_id: str | None = None,
+        signature_mode: SignatureMode = "auto",
         mode: Literal["draft", "send", "later"] | None = None,
         request_key: str | None = None,
         reply_to_message_id: int | None = None,
@@ -256,9 +281,14 @@ def register(reg: Registrar) -> None:
         asks for confirmation, because the identical call with `mode="send"` would
         deliver it. Set `reply_to_message_id` to thread the message under an existing
         one — but `mail_reply` is usually what you want, since it also quotes.
+
+        Drafts use the selected identity's native signature. Supply only the
+        message text. Use signature_mode="none" to omit the automatic signature.
         """
         guard_write("send mail")
         effective = _mode(mode)
+        if effective != "draft" and signature_mode != "auto":
+            raise UsageError("signature_mode is only supported for drafts.")
         params = _details(
             to=to,
             cc=cc,
@@ -278,6 +308,8 @@ def register(reg: Registrar) -> None:
         if reply_to_message_id is not None:
             params["replyToMessageId"] = reply_to_message_id
             params["quoteOriginal"] = False
+        if effective == "draft":
+            params["signatureMode"] = signature_mode
         if dry_run_only:
             return dry_run("compose.send", params)
         require(consent, "send this message")
@@ -297,6 +329,7 @@ def register(reg: Registrar) -> None:
         bcc: list[str] | None = None,
         attachments: list[str] | None = None,
         identity_id: str | None = None,
+        signature_mode: SignatureMode = "auto",
         mode: Literal["draft", "send", "later"] | None = None,
         request_key: str | None = None,
         confirm: bool = False,
@@ -308,9 +341,14 @@ def register(reg: Registrar) -> None:
         `body` goes above the quote. `reply_all` copies everyone, `reply_to_list`
         answers the mailing list. Passing `cc` replaces the addresses Thunderbird
         derived, so leave it unset unless that is the intent.
+
+        Drafts use the selected identity's native signature. Supply only the
+        message text. Use signature_mode="none" to omit the automatic signature.
         """
         guard_write("send mail")
         effective = _mode(mode)
+        if effective != "draft" and signature_mode != "auto":
+            raise UsageError("signature_mode is only supported for drafts.")
         params = _details(
             cc=cc,
             bcc=bcc,
@@ -330,6 +368,8 @@ def register(reg: Registrar) -> None:
                 "quoteOriginal": quote_original,
             }
         )
+        if effective == "draft":
+            params["signatureMode"] = signature_mode
         require(consent, "send this reply")
         result = await _deliver("reply", params, effective, request_key)
         return _delivery_result(
@@ -348,6 +388,7 @@ def register(reg: Registrar) -> None:
         is_html: bool = False,
         attachments: list[str] | None = None,
         identity_id: str | None = None,
+        signature_mode: SignatureMode = "auto",
         mode: Literal["draft", "send", "later"] | None = None,
         request_key: str | None = None,
         confirm: bool = False,
@@ -358,9 +399,14 @@ def register(reg: Registrar) -> None:
         `inline` quotes the original in the body; `attachment` attaches it as a
         `.eml`, which preserves the headers a recipient may need. `body` is your
         covering note and goes above the forwarded text.
+
+        Drafts use the selected identity's native signature. Supply only the
+        message text. Use signature_mode="none" to omit the automatic signature.
         """
         guard_write("send mail")
         effective = _mode(mode)
+        if effective != "draft" and signature_mode != "auto":
+            raise UsageError("signature_mode is only supported for drafts.")
         params = _details(
             to=to,
             cc=cc,
@@ -379,6 +425,8 @@ def register(reg: Registrar) -> None:
                 "forwardType": "forwardInline" if forward_as == "inline" else "forwardAsAttachment",
             }
         )
+        if effective == "draft":
+            params["signatureMode"] = signature_mode
         require(consent, "forward this message")
         result = await _deliver("forward", params, effective, request_key)
         return _delivery_result(result, effective, forwarded=message_id, forwardAs=forward_as)
@@ -396,6 +444,7 @@ def register(reg: Registrar) -> None:
         is_html: bool = False,
         attachments: list[str] | None = None,
         identity_id: str | None = None,
+        signature_mode: SignatureMode = "auto",
     ) -> dict[str, Any]:
         """Save a message without sending it, as a draft or a template.
 
@@ -403,6 +452,9 @@ def register(reg: Registrar) -> None:
         thing to produce when you want the user to review before anything is sent.
         A template is the reusable kind: Thunderbird keeps it in Templates and opens
         a copy when the user picks it. Recipients are optional here, unlike a send.
+
+        Drafts use the selected identity's native signature. Supply only the
+        message text. Use signature_mode="none" to omit the automatic signature.
         """
         guard_write("save drafts")
         params = _details(
@@ -416,6 +468,11 @@ def register(reg: Registrar) -> None:
             identity_id=identity_id,
         )
         params["mode"] = one_of(kind, ("draft", "template"), field="kind", default="draft")
+        if kind == "draft":
+            await _require_signatures()
+            params["signatureMode"] = signature_mode
+        elif signature_mode != "auto":
+            raise UsageError("signature_mode is only supported for drafts.")
         result = await call("compose.save", params, timeout=120.0)
         payload = _result(result, params["mode"])
         if kind == "draft" and result.get("messageId") is not None:
@@ -431,6 +488,58 @@ def register(reg: Registrar) -> None:
                 # must not invite a retry that creates another draft.
                 payload["draftHandleAvailable"] = False
         return payload
+
+    @reg.read_tool(title="Preview a proposed or saved draft")
+    async def mail_draft_preview(
+        message_id: int | None = None,
+        draft_ref: str | None = None,
+        subject: str | None = None,
+        body: str | None = None,
+        to: list[str] | None = None,
+        cc: list[str] | None = None,
+        bcc: list[str] | None = None,
+        is_html: bool | None = None,
+        attachments: list[str] | None = None,
+        identity_id: str | None = None,
+        signature_mode: SignatureMode | None = None,
+        expected_identity_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Review recipients, sender, content, signature, files and warnings without saving.
+
+        Supply a message_id or draft_ref to inspect a saved revision, or new draft
+        fields to predict the signature and check attachment paths without opening
+        a composer. expected_identity_id checks the sender in either case.
+        """
+        if message_id is not None or draft_ref is not None:
+            if any(
+                field is not None
+                for field in (
+                    subject,
+                    body,
+                    to,
+                    cc,
+                    bcc,
+                    is_html,
+                    attachments,
+                    identity_id,
+                    signature_mode,
+                )
+            ):
+                raise UsageError("Pass saved draft references or proposed fields, not both.")
+            data = await mail_draft_get(message_id=message_id, draft_ref=draft_ref)
+            return await draft_preview(data, saved=True, expected_identity=expected_identity_id)
+        data = _details(
+            subject=subject,
+            body=body,
+            to=to,
+            cc=cc,
+            bcc=bcc,
+            is_html=bool(is_html),
+            attachments=attachments,
+            identity_id=identity_id,
+        )
+        data["signatureMode"] = signature_mode or "auto"
+        return await draft_preview(data, saved=False, expected_identity=expected_identity_id)
 
     @reg.read_tool(title="Read a saved draft")
     async def mail_draft_get(
@@ -465,12 +574,15 @@ def register(reg: Registrar) -> None:
         bcc: list[str] | None = None,
         add_attachments: list[str] | None = None,
         remove_attachment_refs: list[str] | None = None,
+        signature_mode: Literal["preserve", "add", "replace"] = "preserve",
     ) -> dict[str, Any]:
         """Update the saved draft only if its reviewed revision is still current.
 
         Omitted fields stay unchanged; an empty recipient list clears that field.
-        Body replaces the complete body, including any signature, in its existing
-        format. Sender identity cannot change. If the user's composer is open,
+        Supply authored text in the existing format. Preserve keeps the saved
+        signature and warns if absent. Use signature_mode="add" to insert a missing
+        account signature, or "replace" for the entire body including quotes and
+        signature. Sender identity cannot change. If the user's composer is open,
         return DRAFT_BUSY and leave the window for the user to save or close.
         Reuse request_key to retrieve an operation without applying it twice.
         `changes` accepts subject, body, to, cc, bcc, add_attachments and
@@ -533,17 +645,26 @@ def register(reg: Registrar) -> None:
             if any(not value.strip() for value in remove_attachment_refs):
                 raise UsageError("remove_attachment_refs must contain non-empty references.")
             changes["removeAttachmentRefs"] = list(dict.fromkeys(remove_attachment_refs))
-        if not changes:
+        if signature_mode == "replace" and body is None:
+            raise UsageError('signature_mode="replace" requires body.')
+        if not changes and signature_mode != "add":
             raise UsageError("Nothing to change; supply a draft field or attachment change.")
+        key = _request_key(request_key, required=True)
+        # Metadata-only updates never rewrite the body.
+        signature_args = {}
+        if body is not None or signature_mode == "add":
+            await _require_signatures()
+            signature_args["signatureMode"] = signature_mode
         return await call(
             "daemon.operations.submit",
             {
                 "kind": "draft_update",
-                "requestKey": _request_key(request_key, required=True),
+                "requestKey": key,
                 "params": {
                     "draftRef": draft_ref,
                     "expectedRevision": expected_revision,
                     "changes": changes,
+                    **signature_args,
                 },
             },
             timeout=180.0,
@@ -593,6 +714,7 @@ def register(reg: Registrar) -> None:
         is_html: bool = False,
         attachments: list[str] | None = None,
         identity_id: str | None = None,
+        signature_mode: SignatureMode = "auto",
         reply_to_message_id: int | None = None,
         forward_message_id: int | None = None,
         reply_all: bool = False,
@@ -604,6 +726,9 @@ def register(reg: Registrar) -> None:
         when the user declined a send: they get the draft in front of them with the
         cursor in it. Nothing is sent or saved, and the user sees the window appear,
         so this is not gated.
+
+        Drafts use the selected identity's native signature. Supply only the
+        message text. Use signature_mode="none" to omit the automatic signature.
         """
         guard_write("open compose windows")
         if reply_to_message_id is not None and forward_message_id is not None:
@@ -627,9 +752,12 @@ def register(reg: Registrar) -> None:
         if forward_message_id is not None:
             params["forwardMessageId"] = forward_message_id
         params["quoteOriginal"] = quote_original
+        await _require_signatures()
+        params["signatureMode"] = signature_mode
         result = await call("compose.open", params, timeout=120.0)
         return {
             "opened": True,
+            "signatureStatus": result.get("signatureStatus"),
             "sent": False,
             "tabId": result.get("tabId"),
             "windowId": result.get("windowId"),

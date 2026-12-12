@@ -94,6 +94,164 @@ def chrome(script, args=None):
         m.close()
 
 
+async def check_signatures(rpc, checked, expect_error, op):
+    """Use actual identity preferences. Never supply a signature in draft input."""
+
+    async def save(**options):
+        result = await rpc(
+            "compose.save",
+            {
+                "mode": "draft",
+                "signatureMode": "auto",
+                "subject": "Signature test",
+                "identityId": "id1",
+                "body": "Merhaba dünya",
+                **options,
+            },
+        )
+        return await rpc("compose.draftGet", {"messageId": result["messageId"]})
+
+    async def update(draft, key, mode, **changes):
+        result = await rpc(
+            "compose.draftUpdate", op(draft, key, changes=changes, signatureMode=mode)
+        )
+        return await rpc("compose.draftGet", {"reference": result["reference"]})
+
+    plain = "İmza — Çalışma"  # noqa: RUF001
+    await rpc(
+        "x.identities.setSignature",
+        {
+            "identityKey": "id1",
+            "signature": plain,
+            "isHtml": False,
+            "attach": True,
+        },
+    )
+    draft = await save()
+    checked("native plain signature with Turkish text", draft["body"].count(plain) == 1)
+    revised = await update(draft, "signed-plain", "preserve", body="Yeni metin")
+    checked("plain signature survives body replacement", revised["body"].count(plain) == 1)
+    unsigned = await save(signatureMode="none")
+    checked("explicitly unsigned draft", plain not in unsigned["body"])
+    changed = await update(unsigned, "unsigned", "preserve", body="Hâlâ imzasız")  # noqa: RUF001
+    checked("unsigned edit stays unsigned", plain not in changed["body"])
+    added = await update(changed, "insert", "add")
+    checked("explicitly add missing signature", added["body"].count(plain) == 1)
+
+    chrome("""
+        const {MailServices:m} = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+        m.accounts.getIdentity("id1").composeHtml = true;
+        arguments[arguments.length-1](true);
+    """)
+    markup = '<strong>İmza HTML</strong><br><a href="https://example.invalid/">İletişim</a>'
+    await rpc(
+        "x.identities.setSignature",
+        {
+            "identityKey": "id1",
+            "signature": markup,
+            "isHtml": True,
+            "attach": True,
+        },
+    )
+    # Open the same native New Message window used by the Write command.
+    manual = chrome("""
+        const done = arguments[arguments.length-1];
+        const {MailServices:m} = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+        const obs = { observe(win) {
+            win.addEventListener("compose-editor-ready", () => {
+                Services.ww.unregisterNotification(obs);
+                const node = win.GetCurrentEditor().document.querySelector(".moz-signature");
+                const result = [node?.querySelector("strong")?.textContent,
+                                node?.querySelector("a")?.href];
+                win.SetContentAndBodyAsUnmodified();
+                win.close();
+                done(result);
+            }, {once:true});
+        }};
+        Services.ww.registerNotification(obs);
+        m.compose.OpenComposeWindow(null,null,null,Ci.nsIMsgCompType.New,
+            Ci.nsIMsgCompFormat.Default,m.accounts.getIdentity("id1"),null,null);
+    """)
+    html = await save(body="A < B\nİkinci satır")  # noqa: RUF001
+    checked(
+        "same signature as native New Message",
+        html["bodyIsHtml"]
+        and all(value and value in html["body"] for value in manual)
+        and "A &lt; B" in html["body"],
+    )
+    for n in range(2):
+        html = await update(html, f"html-{n}", "preserve", body=f"<p>Updated {n}</p>")
+    checked(
+        "one HTML signature after two edits",
+        html["body"].count("İmza HTML") == 1
+        and "Updated 1" in html["body"]
+        and manual[1] in html["body"],
+    )
+    unsigned_html = await save(signatureMode="none")
+    added_html = await update(unsigned_html, "html-add", "add")
+    checked(
+        "add HTML signature to unsigned draft",
+        "Merhaba" in added_html["body"] and added_html["body"].count("İmza HTML") == 1,
+    )
+    replaced_html = await update(added_html, "html-remove", "replace", body="<p>Complete</p>")
+    checked(
+        "explicit replacement removes signature",
+        "Complete" in replaced_html["body"] and "İmza HTML" not in replaced_html["body"],
+    )
+    logo = ROOT / "logo.png"
+    logo.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+    )
+    await rpc(
+        "x.identities.setSignature",
+        {
+            "identityKey": "id1",
+            "signature": markup + f'<img alt="Logo" src="{logo.as_uri()}">',
+            "isHtml": True,
+        },
+    )
+    branded = await save()
+    checked(
+        "embedded logo saved",
+        branded["hasInlineContent"]
+        and "cid:" in branded["body"]
+        and any(part["inline"] for part in branded["attachments"]),
+    )
+    await expect_error(
+        "compose.draftUpdate",
+        op(branded, "logo-unsafe", signatureMode="preserve", changes={"body": "<p>Unsafe</p>"}),
+        "DRAFT_UNSUPPORTED_MIME",
+    )
+    file = ROOT / "signature.html"
+    file.write_text("<b>File signature</b>", encoding="utf-8")
+    await rpc("x.identities.setSignature", {"identityKey": "id1", "filePath": str(file)})
+    file_draft = await save()
+    checked("HTML signature file", "File signature" in file_draft["body"])
+    file.rename(ROOT / "moved-signature.html")
+    doctor = await rpc("x.admin.doctor", {})
+    checked(
+        "Doctor detects missing file without disclosing content",
+        doctor["accounts"][0]["identities"][0]["signature"]["problem"] is not None
+        and "File signature" not in json.dumps(doctor)
+        and str(ROOT) not in str(doctor),
+    )
+    await expect_error(
+        "compose.save",
+        {"mode": "draft", "identityId": "id1", "signatureMode": "auto", "body": "must not save"},
+        "SIGNATURE_FILE_MISSING",
+    )
+    await rpc("x.identities.setSignature", {"identityKey": "id1", "signature": ""})
+    chrome("""
+        const {MailServices:m} = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+        m.accounts.getIdentity("id1").composeHtml = false;
+        arguments[arguments.length-1](true);
+    """)
+    no_sig = await save()
+    checked("identity without a signature", no_sig["body"].strip() == "Merhaba dünya")
+
+
 async def check_unpatched_editor(rpc, checked, hello, run_id):
     """Exercise the explicitly unsupported editor on Mozilla bug 1925747 builds."""
     capabilities = hello["capabilities"]["features"]
@@ -369,6 +527,7 @@ async def main():
                     **kwargs,
                 }
 
+            await check_signatures(rpc, checked, expect_error, op)
             html = await fresh(
                 "HTML fixture",
                 '<p>Original HTML</p><div class="moz-signature">Signature fixture</div>',

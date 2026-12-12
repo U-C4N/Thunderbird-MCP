@@ -348,12 +348,21 @@ var tbxCompose = (() => {
    *  Thunderbird generated. `kind` is "new", "reply" or "forward". */
   async function openComposer(kind, relatedId, params) {
     const details = await detailsFrom(params);
-    if (kind !== "new") {
+    if (params.signatureMode) {
+      pick(params.signatureMode, ["auto", "none"], "auto", "signatureMode");
+      if (!browser.tbx || !(await browser.tbx.appInfo()).draftEditorSupported) {
+        throw tbxError.unsupported("Update Thunderbird and install the 1.5 bridge for native drafts.",
+          { code: "UNSUPPORTED_CAPABILITY" });
+      }
+    }
+    if (kind !== "new" || params.signatureMode) {
       // Thunderbird writes the quoted or forwarded body itself; ours is merged in
       // afterwards, so it must not be part of the opening details or it would win.
       delete details.body;
       delete details.plainTextBody;
       delete details.isPlainText;
+      // Plain input does not force an HTML identity into a text editor.
+      if (kind === "new" && params.isHtml) details.isPlainText = false;
     }
     let tab;
     if (kind === "reply") {
@@ -374,6 +383,18 @@ var tbxCompose = (() => {
     if (!tab || tab.id === undefined || tab.id === null) {
       throw tbxError.thunderbird("Thunderbird did not return a compose tab");
     }
+    if (params.signatureMode) {
+      try {
+        const current = kind === "new" ? await browser.compose.getComposeDetails(tab.id) :
+          await settled(tab.id);
+        const signatureStatus = await tbxSignatures.fresh(tab.id, current, kind, params);
+        return { ...tab, signatureStatus };
+      } catch (ex) {
+        // This window was created for this request and has not been handed off.
+        await closeTab(tab.id);
+        throw ex;
+      }
+    }
     if (kind !== "new") {
       const patch = bodyPatch(await settled(tab.id), params);
       if (Object.keys(patch).length) {
@@ -383,16 +404,22 @@ var tbxCompose = (() => {
     return tab;
   }
 
+  async function deliverComposer(tab, mode) {
+    const result = await deliverTab(tab.id, mode);
+    if (tab.signatureStatus) result.signatureStatus = tab.signatureStatus;
+    return result;
+  }
+
   /** The shared route for a fresh message: headless when this build allows it, a
    *  window otherwise, and always a window when threading is requested. */
   async function dispatch(params, mode) {
     if (params.replyToMessageId) {
       const tab = await openComposer("reply", params.replyToMessageId, params);
-      return deliverTab(tab.id, mode);
+      return deliverComposer(tab, mode);
     }
     // Older headless-save implementations serialize HTML as text/plain despite
     // isPlainText:false. A native editor preserves both MIME and draft format.
-    if (canHeadless(mode) && !(isSave(mode) && params.isHtml)) {
+    if (!params.signatureMode && canHeadless(mode) && !(isSave(mode) && params.isHtml)) {
       const details = await detailsFrom(params);
       let result;
       try {
@@ -412,30 +439,42 @@ var tbxCompose = (() => {
       return outcome(result, mode, "headless");
     }
     const tab = await openComposer("new", null, params);
-    return deliverTab(tab.id, mode);
+    return deliverComposer(tab, mode);
   }
 
   // ------------------------------------------------------------------- handlers
 
-  tbxRegistry.define("compose.send", async (params) => dispatch(params, modeOf(params)));
+  function draftParams(params, mode) {
+    if (mode !== "draft") return params;
+    return { ...params, signatureMode: params.signatureMode ?? "auto" };
+  }
 
-  tbxRegistry.define("compose.save", async (params) =>
-    dispatch(params, params.mode === "template" ? "template" : "draft")
-  );
+  tbxRegistry.define("compose.send", async (params) => {
+    const mode = modeOf(params);
+    return dispatch(draftParams(params, mode), mode);
+  });
+
+  tbxRegistry.define("compose.save", async (params) => {
+    const mode = params.mode === "template" ? "template" : "draft";
+    return dispatch(draftParams(params, mode), mode);
+  });
 
   tbxRegistry.define("compose.reply", async (params) => {
     const messageId = tbxUtil.need(params, "messageId", "int");
-    const tab = await openComposer("reply", messageId, params);
-    return deliverTab(tab.id, modeOf(params));
+    const mode = modeOf(params);
+    const tab = await openComposer("reply", messageId, draftParams(params, mode));
+    return deliverComposer(tab, mode);
   });
 
   tbxRegistry.define("compose.forward", async (params) => {
     const messageId = tbxUtil.need(params, "messageId", "int");
-    const tab = await openComposer("forward", messageId, params);
-    return deliverTab(tab.id, modeOf(params));
+    const mode = modeOf(params);
+    const tab = await openComposer("forward", messageId, draftParams(params, mode));
+    return deliverComposer(tab, mode);
   });
 
   tbxRegistry.define("compose.open", async (params) => {
+    params = draftParams(params, "draft");
     let tab;
     if (params.forwardMessageId) {
       tab = await openComposer("forward", params.forwardMessageId, params);
@@ -447,6 +486,7 @@ var tbxCompose = (() => {
     const state = await browser.compose.getComposeState(tab.id).catch(() => ({}));
     return {
       tabId: tab.id,
+      signatureStatus: tab.signatureStatus,
       windowId: tab.windowId === undefined ? null : tab.windowId,
       canSendNow: state.canSendNow === undefined ? null : state.canSendNow,
       canSendLater: state.canSendLater === undefined ? null : state.canSendLater,
@@ -524,5 +564,5 @@ var tbxCompose = (() => {
           "the first time a message is held back for later sending.",
     };
   });
-  return { fileFromPath, outcome };
+  return { fileFromPath, outcome, closeTab, htmlFromText };
 })();

@@ -655,6 +655,86 @@ TBX_MODULE_NAMES.push("admin");
     };
   }
 
+  // Doctor transports facts only. Console text, hostnames, signature content,
+  // paths, credentials and addresses never cross this endpoint.
+  function doctorConsole() {
+    const groups = new Map();
+    const cutoff = Date.now() - 3600000;
+    const entries = mergedConsole(Services.console.getMessageArray() || []).slice(-200);
+    for (const record of entries) {
+      if (record.at && Date.parse(record.at) < cutoff) continue;
+      if (!["error", "exception"].includes(record.severity)) continue;
+      const text = record.message;
+      const area = /tbmcp|thunderbird-mcp/i.test(text) ? "bridge" :
+        /smtp/i.test(text) ? "smtp" : /imap|pop3/i.test(text) ? "incoming" :
+        /gloda|global.index/i.test(text) ? "index" :
+        /compose|draft|signature/i.test(text) ? "compose" : "other";
+      if (!groups.has(area)) groups.set(area, new Map());
+      const counts = groups.get(area);
+      counts.set(text, (counts.get(text) || 0) + 1);
+    }
+    return [...groups].map(([area, counts]) => ({
+      area, count: [...counts.values()].reduce((a,b) => a + b, 0),
+      repeated: Math.max(...counts.values()) > 1,
+    }));
+  }
+
+  function probe(fn) {
+    try { return fn(); } catch { return null; }
+  }
+
+  function doctorIdentity(identity) {
+    return {
+      id: identity.key,
+      valid: probe(() => identity.valid !== false && Boolean(identity.email?.includes("@"))),
+      signature: probe(() => {
+        const info = tbxSignatureInfo(identity);
+        return { source: info.source, problem: info.problem };
+      }),
+      smtp: probe(() => {
+        const key = identity.smtpServerKey;
+        const server = key ? H.outgoing.getServerByKey(key) : H.outgoing.defaultServer;
+        if (!server) return false;
+        const host = server.hostname || server.hostName ||
+          Services.prefs.getStringPref("mail.smtpserver." + server.key + ".hostname", "");
+        const port = server.port ?? Services.prefs.getIntPref(
+          "mail.smtpserver." + server.key + ".port", 0);
+        return Boolean(host?.trim()) && Number.isInteger(port) && port >= 0 && port <= 65535;
+      }),
+      drafts: probe(() => {
+        const uri = identity.draftsFolderURI || identity.draftFolder ||
+          Services.prefs.getStringPref("mail.identity." + identity.key + ".draft_folder", "");
+        if (!uri) return false;
+        if (!/^[a-z][a-z0-9+.-]*:\/\/[^/]+\/.+/i.test(uri)) return false;
+        const folder = needMod("MailUtils").getExistingFolder(uri);
+        if (!folder) return null; // May be created lazily on first save.
+        return !folder.isServer && folder.canFileMessages !== false;
+      }),
+    };
+  }
+
+  TBX_MODULES["admin.doctor"] = async () => ({
+    accounts: probe(() => [...H.accounts.accounts].map(account => ({
+      id: account.key,
+      valid: probe(() => {
+        const server = account.incomingServer;
+        if (!server?.type) return false;
+        if (!["imap", "pop3"].includes(server.type)) return true;
+        const host = server.hostName || server.hostname ||
+          Services.prefs.getStringPref("mail.server." + server.key + ".hostname", "");
+        return server.valid !== false && Boolean(host.trim());
+      }),
+      mail: probe(() => ["imap", "pop3", "ews", "exchange"].includes(account.incomingServer.type)),
+      identities: probe(() => [...account.identities].map(doctorIdentity)),
+    }))),
+    index: probe(() => Services.prefs.getBoolPref(
+      "mailnews.database.global.indexer.enabled", false
+    ) ? (mod("GlodaMsgSearcher") ? "enabled" : "unavailable") : "disabled"),
+    editor: probe(() => tbxDraftEditorSupported()),
+    console: probe(doctorConsole),
+    modules: [...TBX_MODULE_NAMES],
+  });
+
   TBX_MODULES["admin.diagnostics"] = async () => ({
     app: await attempt(() => appInfo()),
     privileged: {

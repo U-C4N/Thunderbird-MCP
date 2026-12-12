@@ -1,4 +1,4 @@
-"""Exercise 1.4 workflows through MCP and a real daemon in an isolated profile.
+"""Exercise workflows through MCP and a real daemon in an isolated profile.
 
 Requires an already-running isolated Thunderbird with Marionette and an installed
 candidate add-on. Pass --session build/live-v140/session.json. Every privileged
@@ -166,6 +166,134 @@ async def main(session: Path, *, skip_imap: bool = False, skip_install: bool = F
             initial = await messages(source)
             check("synthetic_local_messages", len(initial) == 125, len(initial))
             ids = [m["id"] for m in initial]
+            doctor = await tool("tb_doctor")
+            check(
+                "doctor_live",
+                doctor["source"] == "live" and "sender@example.invalid" not in str(doctor),
+                doctor["summary"],
+            )
+            check(
+                "doctor_smtp",
+                any(c["code"] == "SMTP" and c["status"] == "ok" for c in doctor["checks"]),
+                doctor["checks"],
+            )
+            if daemon.session.app.get("draftEditorSupported"):
+                privileged("""
+                    const {MailServices:m} = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+                    const sender = m.accounts.getIdentity("id1");
+                    sender.composeHtml = true;
+                    sender.htmlSigText = "<b>Native sender</b>";
+                    sender.htmlSigFormat = true;
+                    sender.replyOnTop = 1;
+                    sender.sigBottom = false;
+                    sender.sigOnReply = true;
+                    sender.sigOnForward = true;
+                    const extra = m.accounts.createIdentity();
+                    extra.email = "second@example.invalid";
+                    extra.fullName = "Second Identity";
+                    if ("draftsFolderURI" in sender) extra.draftsFolderURI = sender.draftsFolderURI;
+                    else extra.draftFolder = sender.draftFolder;
+                    extra.smtpServerKey = "smtp1";
+                    extra.composeHtml = true;
+                    extra.htmlSigText = "<strong>Second identity signature</strong>";
+                    extra.htmlSigFormat = true;
+                    m.accounts.getAccount("account1").addIdentity(extra);
+                    return true;
+                """)
+                fields = {
+                    "to": ["someone@example.invalid"],
+                    "subject": "Review",
+                    "body": "Ekte sunuyorum.",
+                }
+                preview = await tool("mail_draft_preview", **fields, identity_id="id1")
+                check(
+                    "preview_proposed",
+                    preview["signatureStatus"] == "expected"
+                    and "POSSIBLE_MISSING_ATTACHMENT" in preview["warnings"],
+                    preview,
+                )
+                saved = await tool("mail_draft_save", **fields, identity_id="id2")
+                actual = await tool(
+                    "mail_draft_preview", draft_ref=saved["draftRef"], expected_identity_id="id1"
+                )
+                check(
+                    "second_sender",
+                    "Second identity signature" in actual["body"]
+                    and "Native sender" not in actual["body"]
+                    and "IDENTITY_MISMATCH" in actual["warnings"]
+                    and actual["signatureStatus"] == "present",
+                    actual["warnings"],
+                )
+                changed = await tool(
+                    "mail_draft_update",
+                    draft_ref=saved["draftRef"],
+                    expected_revision=saved["revision"],
+                    body="<p>Changed</p>",
+                    request_key=run_id + "edit",
+                )
+                check("saved_update", changed.get("signatureStatus") == "preserved", changed)
+                actual = await tool("mail_draft_preview", draft_ref=saved["draftRef"])
+                check(
+                    "preview_revision",
+                    "Changed" in actual["body"]
+                    and actual["revision"] == changed["revision"]
+                    and actual["body"].count("Second identity signature") == 1,
+                )
+                for action, fields in [
+                    ("mail_reply", {"quote_original": True}),
+                    ("mail_reply", {"quote_original": False}),
+                    ("mail_forward", {"to": ["forward@example.invalid"]}),
+                ]:
+                    result = await tool(
+                        action,
+                        message_id=ids[1],
+                        mode="draft",
+                        confirm=True,
+                        identity_id="id1",
+                        body="My text",
+                        **fields,
+                    )
+                    actual = await tool("mail_draft_preview", message_id=result["draftId"])
+                    text = actual["body"]
+                    check(
+                        action + "_with_signature",
+                        text.count("Native sender") == 1
+                        and "My text" in text
+                        and ("Synthetic local" in text) == fields.get("quote_original", True),
+                        text[:800],
+                    )
+                for enabled in (True, False):
+                    privileged(
+                        """
+                        const {MailServices:m} = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+                        const sender = m.accounts.getIdentity("id1");
+                        sender.composeHtml = false;
+                        sender.htmlSigText = "Plain signature";
+                        sender.htmlSigFormat = false;
+                        sender.sigOnReply = arguments[0];
+                        sender.sigBottom = true;
+                        return true;
+                    """,
+                        [enabled],
+                    )
+                    result = await tool(
+                        "mail_reply",
+                        message_id=ids[1],
+                        mode="draft",
+                        confirm=True,
+                        identity_id="id1",
+                        body="Plain reply",
+                        quote_original=True,
+                    )
+                    actual = await tool("mail_draft_preview", message_id=result["draftId"])
+                    text = actual["body"]
+                    check(
+                        f"plain_reply_signature_{enabled}",
+                        text.count("Plain signature") == int(enabled)
+                        and "Synthetic local" in text
+                        and "Plain reply" in text,
+                        text[:400],
+                    )
             attachment_id = next(m["id"] for m in initial if m["subject"].endswith(f"{run_id}-0"))
             tags = (await bridge.call("tags.list", {}))["tags"]
             touched, unrelated = tags[0]["key"], tags[1]["key"]
@@ -352,7 +480,7 @@ async def main(session: Path, *, skip_imap: bool = False, skip_install: bool = F
                     any(f["name"] == "Filed" for f in imap_folders),
                     imap_folders,
                 )
-                inbox = next(f["id"] for f in imap_folders if f["name"].upper() == "INBOX")
+                inbox = next(f["id"] for f in imap_folders if "inbox" in f["specialUse"])
                 remote_filed = next(f["id"] for f in imap_folders if f["name"] == "Filed")
                 privileged(
                     r"""

@@ -230,7 +230,8 @@
   function changesFor(params, before) {
     const changes = params.changes;
     const allowed = new Set(["subject", "body", "to", "cc", "bcc", "addAttachments", "removeAttachmentRefs"]);
-    if (!changes || typeof changes !== "object" || Array.isArray(changes) || !Object.keys(changes).length) {
+    if (!changes || typeof changes !== "object" || Array.isArray(changes) ||
+        (!Object.keys(changes).length && params.signatureMode !== "add")) {
       throw tbxError.usage("changes must name at least one draft field");
     }
     if (Object.keys(changes).some((name) => !allowed.has(name))) {
@@ -314,7 +315,20 @@
     let success = false;
     let dispatching = false;
     try {
-      const changes = send ? {} : changesFor(params, before);
+      const changes = send ? {} : { ...changesFor(params, before) };
+      let signatureStatus;
+      if (!send && (params.signatureMode || "body" in changes)) {
+        if (params.signatureMode === "add" && before.hasInlineContent) {
+          throw blocked("DRAFT_UNSUPPORTED_MIME", "Add a signature to this inline draft in Thunderbird.");
+        }
+        signatureStatus = await tbxSignatures.update(before, changes, params.signatureMode ?? "preserve");
+        if (!Object.keys(changes).length) {
+          return { status: "succeeded", saved: false, changed: false, signatureStatus,
+            messageId: before.messageId, reference: before.reference, revision: before.revision };
+        }
+        // Recheck size and MIME after adding a signature or restoring a quote.
+        changesFor({ changes }, before);
+      }
       // Read all new files before touching the saved draft or opening a composer.
       const additions = [];
       for (const entry of changes.addAttachments || []) {
@@ -373,7 +387,11 @@
         }
         // A successful API call can still leave an editor field unchanged (for
         // example an input listener prevented insertion). Never save that as success.
-        await verifyDetails(await browser.compose.getComposeDetails(tabId), { ...before, ...changes });
+        const after = await browser.compose.getComposeDetails(tabId);
+        await verifyDetails(after, { ...before, ...changes });
+        if (signatureStatus && before.bodyIsHtml && params.signatureMode !== "replace") {
+          tbxSignatures.checkHTML(after.body, changes.body ?? details.body);
+        }
       }
       dispatching = true;
       let delivered;
@@ -395,6 +413,10 @@
         queued: send && mode === "later", saved: !send,
       };
       if (!send) {
+        if (signatureStatus) {
+          receipt.signatureStatus = signatureStatus;
+          if (signatureStatus === "missing") receipt.warnings = ["SIGNATURE_MISSING"];
+        }
         const messageId = receipt.messageId;
         if (messageId === null || messageId === undefined) {
           throw tbxError.thunderbird("The draft was saved but its new reference is unavailable.", {

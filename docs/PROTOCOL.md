@@ -16,14 +16,14 @@ Every frame has a `t` (type) discriminator.
   "t": "hello",
   "token": "<from tbmcp-bridge.json>",
   "protocol": 1,
-  "addonVersion": "1.4.0",
+  "addonVersion": "1.5.0",
   "runtimeEpoch": "<random id for this add-on load>",
   "app": { "name": "Thunderbird", "version": "159.0", "processStartedAt": 1793400000000 },
   "capabilities": {
     "experiment": true,
     "namespaces": ["accounts", "messages", "compose"],
     "methods": ["messages.query", "search.global", "compose.draftGet", "operations.receipt"],
-    "features": { "operationsV1": true, "guardedMailV1": true, "draftRead": true }
+    "features": { "operationsV1": true, "guardedMailV1": true, "draftRead": true, "draftSignaturesV1": true }
   }
 }
 ```
@@ -295,3 +295,21 @@ Transport replay is deliberately narrower than read-only classification. Immutab
 snapshot pages can be retried; consuming `messages.query`/`messages.list` cursors
 cannot. Keyed apply/undo/cancel and submissions with an explicit request key are
 replay-safe. Unkeyed writes are never automatically repeated after connection loss.
+
+## Signature-aware drafts and diagnostics (1.5.0)
+
+Protocol 1 continues. `draftSignaturesV1` advertises the signature-aware
+composition path. A 1.5 client checks support before requesting a draft write.
+The daemon repeats the check at dispatch. Native editor support is checked
+before opening the window. A missing capability returns `UNSUPPORTED_CAPABILITY`.
+
+New drafts and `compose.open` accept `signatureMode` of `auto` or `none`.
+`compose.draftUpdate` takes `preserve`, `add` or `replace` alongside `changes`.
+The operation hash covers the selected mode. Receipts may include
+`signatureStatus` and a fixed missing-signature warning. No signature text is
+added to the journal. Existing send and template calls omit the new parameter.
+
+`x.identities.signatureInfo` resolves the sender and signature policy without
+returning signature content. `x.admin.doctor` returns account and identity keys,
+configuration checks, module names and grouped console error counts. Both RPCs
+are read-only. The Python layer supplies the user-facing checks and actions.

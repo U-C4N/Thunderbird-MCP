@@ -50,6 +50,8 @@ var tbxCapabilities = (() => {
         operationsV1: typeof tbxOperations !== "undefined",
         guardedMailV1: typeof tbxReferences !== "undefined",
         draftRead: tbxRegistry.has("compose.draftGet"),
+        draftSignaturesV1: Boolean(browser.tbx) && typeof tbxSignatures !== "undefined" &&
+          tbxRegistry.has("x.identities.signatureInfo"),
         draftEditNative: Boolean(browser.tbx) && tbxRegistry.has("compose.draftUpdate") && nativeEditor,
         batchUndoV1: Boolean(browser.tbx) && typeof tbxReferences !== "undefined" && tbxRegistry.has("messages.batchStep") && tbxRegistry.has("x.batch.move"),
         snapshotSearchV1: typeof tbxSnapshots !== "undefined" && tbxRegistry.has("search.global"),
